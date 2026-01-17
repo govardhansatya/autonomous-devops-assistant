@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Autonomous DevOps Assistant</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: Segoe UI, Arial, sans-serif; margin: 24px; }
+    .row { display: flex; gap: 16px; flex-wrap: wrap; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .w50 { flex: 1 1 380px; }
+    label { display:block; margin: 6px 0 4px; }
+    input, textarea { width: 100%; padding: 8px; }
+    button { padding: 8px 12px; margin-top: 8px; cursor: pointer; }
+    pre { background: #f7f7f7; padding: 12px; border-radius: 6px; max-height: 300px; overflow: auto; }
+    .toolbar { display:flex; gap:8px; align-items:center; }
+    .muted { color:#666; font-size: 12px; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(280px,1fr)); gap: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Autonomous DevOps Assistant</h1>
+
+  <div class="row">
+    <div class="card w50">
+      <h3>Register</h3>
+      <label>Username</label><input id="reg_user" />
+      <label>Email</label><input id="reg_email" />
+      <label>Password</label><input id="reg_pass" type="password" />
+      <button onclick="register()">Register</button>
+      <div id="reg_status" class="muted"></div>
+    </div>
+    <div class="card w50">
+      <h3>Login</h3>
+      <label>Username</label><input id="login_user" />
+      <label>Password</label><input id="login_pass" type="password" />
+      <button onclick="login()">Login</button>
+      <div class="toolbar">
+        <span class="muted">Token:</span>
+        <input id="token" readonly />
+        <button onclick="me()">Me</button>
+      </div>
+      <div id="auth_status" class="muted"></div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="card w50">
+      <h3>Tools</h3>
+      <button onclick="loadTools()">Reload Tools</button>
+      <pre id="tools"></pre>
+    </div>
+    <div class="card w50">
+      <h3>DB Status</h3>
+      <div class="grid">
+        <button onclick="get('/debug/db-sqlite', 'db_sql')">SQLite</button>
+        <button onclick="get('/debug/db-mcp', 'db_mcp')">MCP</button>
+      </div>
+      <pre id="db_sql"></pre>
+      <pre id="db_mcp"></pre>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="card w50">
+      <h3>Git Repo Link</h3>
+      <label>Name</label><input id="git_name" placeholder="repo-name" />
+      <label>Path</label><input id="git_path" placeholder="D:/code/myrepo" />
+      <label><input type="checkbox" id="git_default" checked /> Set as default</label>
+      <button onclick="gitLink()">Link Repo</button>
+      <div class="toolbar" style="margin-top:8px; gap:4px; flex-wrap:wrap;">
+        <button onclick="gitList()">List Repos</button>
+        <button onclick="gitStatus()">Status</button>
+        <button onclick="gitCommits()">Recent Commits</button>
+        <button onclick="gitBranches()">Branches</button>
+      </div>
+      <pre id="git_out"></pre>
+    </div>
+    <div class="card w50">
+      <h3>Git Actions</h3>
+      <label>Checkout Branch</label><input id="git_checkout" placeholder="main" />
+      <button onclick="gitCheckout()">Checkout</button>
+      <label>Create Branch</label><input id="git_new_branch" placeholder="feature/demo" />
+      <button onclick="gitCreateBranch()">Create Branch</button>
+      <label>Pull Remote (remote[:branch])</label><input id="git_pull" placeholder="origin" />
+      <label>Branch (optional)</label><input id="git_pull_branch" placeholder="" />
+      <button onclick="gitPull()">Pull</button>
+      <label>Diff Ref Range</label><input id="git_diff" placeholder="HEAD~1..HEAD" />
+      <button onclick="gitDiff()">Diff</button>
+      <pre id="git_actions_out"></pre>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Chat</h3>
+    <label>Prompt</label>
+    <textarea id="prompt" rows="4" placeholder="Ask about logs, incidents, k8s, db, git..."></textarea>
+    <button onclick="chat()">Send</button>
+    <div class="muted">Login first. 401 means token missing/invalid.</div>
+    <h4>Response</h4>
+    <pre id="out"></pre>
+  </div>
+
+  <script>
+    const base = '';
+    function setStatus(id, msg) { document.getElementById(id).innerText = msg; }
+    function getToken() { return document.getElementById('token').value.trim(); }
+    function setToken(t) { document.getElementById('token').value = t; localStorage.setItem('ada_token', t || ''); }
+    (function restore(){ document.getElementById('token').value = localStorage.getItem('ada_token') || ''; })();
+
+    async function register() {
+      setStatus('reg_status', 'Registering...');
+      const body = {
+        username: document.getElementById('reg_user').value.trim(),
+        email: document.getElementById('reg_email').value.trim(),
+        password: document.getElementById('reg_pass').value
+      };
+      const res = await fetch(`${base}/auth/register`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(()=>({}));
+      setStatus('reg_status', res.ok ? 'Registered' : JSON.stringify(data));
+    }
+
+    async function login() {
+      setStatus('auth_status', 'Logging in...');
+      const form = new URLSearchParams();
+      form.set('username', document.getElementById('login_user').value.trim());
+      form.set('password', document.getElementById('login_pass').value);
+      form.set('grant_type', 'password');
+      const res = await fetch(`${base}/auth/login`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: form.toString()
+      });
+      const data = await res.json().catch(()=>({}));
+      if (res.ok) { setToken(data.access_token || ''); setStatus('auth_status', 'Logged in'); }
+      else { setStatus('auth_status', JSON.stringify(data)); }
+    }
+
+    async function me() {
+      const tok = getToken();
+      const res = await fetch(`${base}/auth/me`, { headers: { 'Authorization': `Bearer ${tok}` } });
+      const data = await res.json().catch(()=>({}));
+      setStatus('auth_status', JSON.stringify(data));
+    }
+
+    async function loadTools() {
+      const res = await fetch(`${base}/tools`);
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('tools').innerText = JSON.stringify(data, null, 2);
+    }
+
+    async function get(url, elem) {
+      const res = await fetch(`${base}${url}`);
+      const data = await res.json().catch(()=>({}));
+      document.getElementById(elem).innerText = JSON.stringify(data, null, 2);
+    }
+
+    async function chat() {
+      const tok = getToken();
+      if (!tok) { alert('Please login first'); return; }
+      const prompt = document.getElementById('prompt').value;
+      const res = await fetch(`${base}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${tok}` },
+        body: JSON.stringify({ prompt })
+      });
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('out').innerText = res.ok ? JSON.stringify(data, null, 2) : JSON.stringify(data);
+    }
+
+    // initial
+    loadTools();
+    get('/debug/db-sqlite','db_sql');
+
+    // ---- Git helpers ----
+    async function gitLink(){
+      const body = {
+        name: document.getElementById('git_name').value.trim(),
+        path: document.getElementById('git_path').value.trim(),
+        set_default: document.getElementById('git_default').checked
+      };
+      const res = await fetch(`${base}/git/link`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('git_out').innerText = JSON.stringify(data, null, 2);
+    }
+    async function gitList(){
+      const res = await fetch(`${base}/git/list`);
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('git_out').innerText = JSON.stringify(data, null, 2);
+    }
+    async function gitStatus(){
+      const res = await fetch(`${base}/git/status`);
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('git_out').innerText = JSON.stringify(data, null, 2);
+    }
+    async function gitCommits(){
+      const res = await fetch(`${base}/git/commits`);
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('git_out').innerText = JSON.stringify(data, null, 2);
+    }
+    async function gitBranches(){
+      const res = await fetch(`${base}/git/branches`);
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('git_out').innerText = JSON.stringify(data, null, 2);
+    }
+    async function gitCheckout(){
+      const branch = document.getElementById('git_checkout').value.trim() || 'main';
+      const res = await fetch(`${base}/git/checkout?name=${encodeURIComponent(branch)}`, { method:'POST' });
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('git_actions_out').innerText = JSON.stringify(data, null, 2);
+    }
+    async function gitCreateBranch(){
+      const branch = document.getElementById('git_new_branch').value.trim() || 'feature/demo';
+      const res = await fetch(`${base}/git/create_branch?name=${encodeURIComponent(branch)}`, { method:'POST' });
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('git_actions_out').innerText = JSON.stringify(data, null, 2);
+    }
+    async function gitPull(){
+      const remote = document.getElementById('git_pull').value.trim() || 'origin';
+      const branch = document.getElementById('git_pull_branch').value.trim();
+      const url = branch ? `${base}/git/pull?remote=${encodeURIComponent(remote)}&branch=${encodeURIComponent(branch)}` : `${base}/git/pull?remote=${encodeURIComponent(remote)}`;
+      const res = await fetch(url, { method:'POST' });
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('git_actions_out').innerText = JSON.stringify(data, null, 2);
+    }
+    async function gitDiff(){
+      const ref = document.getElementById('git_diff').value.trim() || 'HEAD~1..HEAD';
+      const res = await fetch(`${base}/git/diff?ref=${encodeURIComponent(ref)}`);
+      const data = await res.json().catch(()=>({}));
+      document.getElementById('git_actions_out').innerText = JSON.stringify(data, null, 2);
+    }
+  </script>
+</body>
+</html>
